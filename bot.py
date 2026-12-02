@@ -166,19 +166,26 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error: self.reply(503,{'error':'database unavailable'})
 
 if __name__=='__main__':
+    print('BOOT V14: Python started; checking configuration',flush=True)
     if SOURCE not in ('tradingview','twelvedata'): raise SystemExit('DATA_SOURCE không hợp lệ')
     if SOURCE=='tradingview' and len(TOKEN)<32: raise SystemExit('Đặt TV_WEBHOOK_TOKEN ít nhất 32 ký tự ngẫu nhiên.')
     if SOURCE=='twelvedata' and not os.getenv('TWELVEDATA_API_KEY'): raise SystemExit('Thiếu TWELVEDATA_API_KEY')
     if os.getenv('SINGLE_PORT')=='1' and len(os.getenv('DASHBOARD_PASSWORD',''))<16: raise SystemExit('DASHBOARD_PASSWORD phải ít nhất 16 ký tự')
     if SOURCE=='tradingview': DB=DB.with_name('v14_'+DB.name)
+    print('BOOT V14: configuration OK; initializing database',flush=True)
     init()
+    print('BOOT V14: database ready',flush=True)
+    port=int(os.getenv('PORT','8000'))
+    server=ThreadingHTTPServer((BIND,port),Handler)
+    print(f'BOOT V14: HTTP listening on {BIND}:{port}; health=/health',flush=True)
     if alerts.enabled():
         import sys
         threading.Thread(target=alerts.run,args=(sys.modules[__name__],),daemon=True).start()
     if SOURCE=='twelvedata':
         import feed, sys
         threading.Thread(target=feed.run,args=(sys.modules[__name__],),daemon=True).start()
+        print('BOOT V14: market data worker started',flush=True)
     elif os.getenv('SINGLE_PORT')!='1':
         hook=ThreadingHTTPServer((BIND,8001),Handler)
         threading.Thread(target=hook.serve_forever,daemon=True).start()
-    ThreadingHTTPServer((BIND,int(os.getenv('PORT','8000'))),Handler).serve_forever()
+    server.serve_forever()
