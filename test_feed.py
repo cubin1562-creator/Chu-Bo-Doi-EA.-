@@ -12,7 +12,7 @@ class FeedTests(unittest.TestCase):
  def test_all_methods(self):
   t=int(datetime(2026,1,1,12,tzinfo=timezone.utc).timestamp()*1000);m=bars(300000,t,300);m1=bars(60000,t,1500);p,h=feed.make_payload(m,bot.SYMBOL);bot.validate(p,now=t);v,d,a,z=s.expanded(m,p,m1);self.assertEqual(tuple(v),s.METHODS);self.assertEqual(len(h),100);self.assertTrue(all(x in (-1,0,1) for x in v.values()));self.assertTrue(all(x['low']<=x['high'] for x in z))
  def test_missing_volume(self):
-  t=1800000000000;m=bars(300000,t,300,False);p,_=feed.make_payload(m,bot.SYMBOL);v,*_=s.expanded(m,p);self.assertIsNone(v[s.METHODS[0]]);self.assertIn(v[s.METHODS[1]],(-1,0,1));self.assertIn(v[s.METHODS[2]],(-1,0,1))
+  t=1800000000000;m=bars(300000,t,300,False);p,_=feed.make_payload(m,bot.SYMBOL);v,*_=s.expanded(m,p);self.assertIsNone(v[s.METHODS[1]]);self.assertIsNone(v[s.METHODS[2]]);self.assertIn(v[s.METHODS[0]],(-1,0,1))
  def test_resample_no_partial(self):
   m=bars(300000,1200000,4);a=s.resample(m);self.assertEqual([b['ts'] for b in a],[900000]);self.assertEqual(a[0]['volume'],sum(x['volume'] for x in m[:3]))
  def test_gap_no_signals(self):

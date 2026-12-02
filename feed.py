@@ -102,7 +102,7 @@ def run(bot):
                 except Exception: m1note=' M1 chưa khả dụng; phương pháp đa khung N/A.'
                 p,hist=make_payload(m,symbol)
                 from strategies import expanded
-                db=bot.DB.parent/('v14_'+symbol.replace('/','_')+'.sqlite3')
+                db=bot.DB.parent/('v15_'+symbol.replace('/','_')+'.sqlite3')
                 if symbol not in initialized: bot.init(db);initialized.add(symbol)
                 out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends={})
                 if out["status"]!="ignored_duplicate_or_old": bot.paper.process(bot.paper_path(),p,out)

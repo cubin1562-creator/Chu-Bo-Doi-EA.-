@@ -29,18 +29,18 @@ def historical(rows, symbol):
     return stats
 
 def choose(signal, stats, plan, gap=False, cooldown=False):
+    # Consensus is the entry gate; historical statistics are informational only.
     ranked=[]
     for m,d in signal['votes'].items():
         if d not in (-1,1) or m not in METHODS:continue
         a=stats.get((m,d),{})
         ranked.append(dict(method=m,side='BUY' if d==1 else 'SELL',n=a.get('n',0),rate=a.get('rate'),lower95=a.get('lower95'),qualified=a.get('qualified',False)))
     ranked.sort(key=lambda x:(x['qualified'],x['lower95'] if x['lower95'] is not None else -1,x['n']),reverse=True)
-    qualified=[x for x in ranked if x['qualified'] and plan and x['side']==plan['side']]
-    qualified_methods=[x['method'] for x in qualified]
-    reason='Đạt bộ lọc lịch sử TP1; không phải xác suất thắng lệnh mới.'
+    agreed=[x for x in ranked if plan and x['side']==plan['side']]
+    conflict=bool(plan and any(x['side']!=plan['side'] for x in ranked))
+    reason='Đồng thuận ít nhất 2/7 phương pháp; tỷ lệ lịch sử chỉ tham khảo.'
     if gap:reason='Dữ liệu gián đoạn.'
-    elif not plan:reason='Chưa đủ 2 phương pháp cùng hướng hoặc có xung đột.'
-    elif len(qualified_methods)<2:reason='Chờ ít nhất 2 phương pháp cùng hướng đạt chuẩn lịch sử (50 mẫu, ≥65%, cận dưới >50%).'
+    elif not plan or len(agreed)<2 or conflict:reason='Chưa đủ 2 phương pháp cùng hướng hoặc có xung đột.'
     elif cooldown:reason='Đã báo lệnh trong 60 phút gần nhất; tránh lặp.'
-    ok=bool(plan and not gap and len(qualified_methods)>=2 and not cooldown)
-    return dict(status='ALERT' if ok else 'WAIT',reason=reason,ranked=ranked,qualified_methods=qualified_methods,best=qualified[0] if qualified else None,min_n=MIN_N,min_rate=MIN_RATE,basis='TP1 trước SL trong 12 nến M5; cùng mã và hướng; trước phí; không phải tỷ lệ thắng dự báo.')
+    ok=bool(plan and not gap and len(agreed)>=2 and not conflict and not cooldown)
+    return dict(status='ALERT' if ok else 'WAIT',reason=reason,ranked=ranked,agreed_methods=[x['method'] for x in agreed],qualified_methods=[x['method'] for x in agreed if x['qualified']],best=next((x for x in agreed if x['n']>=MIN_N and x['rate'] is not None),None),min_n=MIN_N,min_rate=MIN_RATE,basis='TP1 trước SL trong 12 nến M5; cùng mã và hướng; trước phí; chỉ tham khảo, không phải điều kiện phát lệnh.')
