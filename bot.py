@@ -71,7 +71,7 @@ def record(p, advanced=None, symbol=None, db=None, trends=None):
         history=c.execute('SELECT b.payload,s.details FROM bars b JOIN scans s ON b.ts=s.ts WHERE b.ts<? ORDER BY b.ts DESC LIMIT 5000',(ts,)).fetchall()[::-1]
         stats=selector.historical(history,p['symbol'])
         previous=c.execute('SELECT MAX(ts) FROM ea_alerts').fetchone()[0]
-        decision=selector.choose(signal,stats,plan,gap,previous is not None and ts-previous<3600000)
+        decision=selector.choose(signal,stats,plan,gap,previous is not None and ts-previous<selector.ALERT_COOLDOWN_MS)
         plan=dict(plan,symbol=p['symbol']) if decision['status']=='ALERT' else None
         why=decision['reason']
         if plan: alerts.enqueue(c,plan,decision)
@@ -166,25 +166,25 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error: self.reply(503,{'error':'database unavailable'})
 
 if __name__=='__main__':
-    print('BOOT V15: Python started; checking configuration',flush=True)
+    print('BOOT V15.1: Python started; checking configuration',flush=True)
     if SOURCE not in ('tradingview','twelvedata'): raise SystemExit('DATA_SOURCE không hợp lệ')
     if SOURCE=='tradingview' and len(TOKEN)<32: raise SystemExit('Đặt TV_WEBHOOK_TOKEN ít nhất 32 ký tự ngẫu nhiên.')
     if SOURCE=='twelvedata' and not os.getenv('TWELVEDATA_API_KEY'): raise SystemExit('Thiếu TWELVEDATA_API_KEY')
     if os.getenv('SINGLE_PORT')=='1' and len(os.getenv('DASHBOARD_PASSWORD',''))<16: raise SystemExit('DASHBOARD_PASSWORD phải ít nhất 16 ký tự')
     if SOURCE=='tradingview': DB=DB.with_name('v15_'+DB.name)
-    print('BOOT V15: configuration OK; initializing database',flush=True)
+    print('BOOT V15.1: configuration OK; initializing database',flush=True)
     init()
-    print('BOOT V15: database ready',flush=True)
+    print('BOOT V15.1: database ready',flush=True)
     port=int(os.getenv('PORT','8000'))
     server=ThreadingHTTPServer((BIND,port),Handler)
-    print(f'BOOT V15: HTTP listening on {BIND}:{port}; health=/health',flush=True)
+    print(f'BOOT V15.1: HTTP listening on {BIND}:{port}; health=/health',flush=True)
     if alerts.enabled():
         import sys
         threading.Thread(target=alerts.run,args=(sys.modules[__name__],),daemon=True).start()
     if SOURCE=='twelvedata':
         import feed, sys
         threading.Thread(target=feed.run,args=(sys.modules[__name__],),daemon=True).start()
-        print('BOOT V15: market data worker started',flush=True)
+        print('BOOT V15.1: market data worker started',flush=True)
     elif os.getenv('SINGLE_PORT')!='1':
         hook=ThreadingHTTPServer((BIND,8001),Handler)
         threading.Thread(target=hook.serve_forever,daemon=True).start()

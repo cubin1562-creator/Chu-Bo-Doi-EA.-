@@ -17,7 +17,12 @@ class V15(unittest.TestCase):
  def test_record(self):
   with tempfile.TemporaryDirectory() as t:
    db=Path(t)/'test.db';bot.init(db);ts=int(time.time()*1000)//300000*300000-300000;p=dict(symbol='XAU/USD',tf='5',ts=ts,open=100,high=102,low=99,close=101,ema20=100,ema50=99,atr=1)
-   out=bot.record(p,(dict(zip(s.METHODS,[1,1,0])),{},None,[]),symbol='XAU/USD',db=db);self.assertEqual(out['status'],'signal');self.assertEqual(out['plan']['tp3'],105.5);self.assertEqual(len(out['method_results']),7);self.assertEqual(len(bot.state(db)['method_history']),2);self.assertEqual(bot.record(p,symbol='XAU/USD',db=db)['status'],'ignored_duplicate_or_old');p['ts']+=300000;self.assertEqual(bot.record(p,(dict(zip(s.METHODS,[1,1])),{},None,[]),symbol='XAU/USD',db=db)['selection']['status'],'WAIT')
+   out=bot.record(p,(dict(zip(s.METHODS,[1,1,0])),{},None,[]),symbol='XAU/USD',db=db);self.assertEqual(out['status'],'signal');self.assertEqual(out['plan']['tp3'],105.5);self.assertEqual(len(out['method_results']),7);self.assertEqual(len(bot.state(db)['method_history']),2);self.assertEqual(bot.record(p,symbol='XAU/USD',db=db)['status'],'ignored_duplicate_or_old');p['ts']+=300000;self.assertEqual(bot.record(p,(dict(zip(s.METHODS,[1,1])),{},None,[]),symbol='XAU/USD',db=db)['selection']['status'],'ALERT');self.assertEqual(len(bot.state(db)['ea_alerts']),2);self.assertEqual(bot.record(p,symbol='XAU/USD',db=db)['status'],'ignored_duplicate_or_old');self.assertEqual(len(bot.state(db)['ea_alerts']),2)
+ def test_cooldown_boundary(self):
+  self.assertEqual(selector.ALERT_COOLDOWN_MS,300000)
+  sig=s.aggregate(dict(zip(s.METHODS,[1,1])));p={'side':'BUY'}
+  for elapsed,expected in [(299999,'WAIT'),(300000,'ALERT'),(300001,'ALERT')]:
+   self.assertEqual(selector.choose(sig,{},p,cooldown=elapsed<selector.ALERT_COOLDOWN_MS)['status'],expected)
  def test_telegram_no_stats(self):
   p=dict(side='BUY',symbol='XAU/USD',ts=0,entry=100,sl=99,tp1=101,tp2=102,tp3=103,selection=dict(agreed_methods=list(s.METHODS[:2]),best=None));self.assertIn('Chưa đủ mẫu',alerts.message(p));self.assertIn('EMA Trend Pullback',alerts.message(p))
 if __name__=='__main__':unittest.main()

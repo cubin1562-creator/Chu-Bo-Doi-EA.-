@@ -3,7 +3,7 @@ import statistics as st
 from feed import ema,wilder
 
 METHODS=('EMA Trend Pullback','SMC + ICT M1, M5, M15','VWAP Scalping M1, M5','Bollinger Bands + RSI','Breakout + Retest','Price Action','Supertrend + ADX')
-VERSION='15.0'
+VERSION='15.1'
 def sign(x): return (x>0)-(x<0)
 def contiguous(m,step,n):
     return len(m)>=n and all(y['ts']-x['ts']==step for x,y in zip(m[-n:],m[-n+1:]))
