@@ -135,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
         if os.getenv('SINGLE_PORT')=='1' and path!='/health':
             expected='Basic '+base64.b64encode((os.getenv('DASHBOARD_USER','aurum')+':'+os.getenv('DASHBOARD_PASSWORD','')).encode()).decode()
             if not hmac.compare_digest(self.headers.get('Authorization',''),expected):
-                self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Chú Bộ Đội EA"'); self.end_headers(); return
+                self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Chu Bo Doi EA"'); self.end_headers(); return
         if path=='/': return self.reply(200,(ROOT/'dashboard.html').read_bytes(),'text/html; charset=utf-8')
         assets={'/manifest.webmanifest':'application/manifest+json','/icon-192.png':'image/png','/icon-512.png':'image/png','/sw.js':'application/javascript','/offline.html':'text/html; charset=utf-8'}
         if path in assets: return self.reply(200,(ROOT/path[1:]).read_bytes(),assets[path])
