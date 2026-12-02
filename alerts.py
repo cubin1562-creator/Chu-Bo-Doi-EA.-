@@ -11,7 +11,7 @@ def enqueue(c,p,selection):
 def history(c):return [dict(json.loads(p),delivery=d) for p,d in c.execute('SELECT payload,delivery FROM ea_alerts ORDER BY ts DESC LIMIT 30')]
 def message(p):
     selection=p['selection']; best=selection.get('best'); t=datetime.fromtimestamp(p['ts']/1000,timezone(timedelta(hours=7))).strftime('%d/%m %H:%M')
-    lines=[f'CHÚ BỘ ĐỘI EA V15.1 · {p["side"]} {p["symbol"]} · {t} ICT',*(f'{k.upper()}: {p[k]:.8g}' for k in ('entry','sl','tp1','tp2','tp3')),f'Phương pháp đồng thuận: {", ".join(selection.get("agreed_methods",[]))}']
+    lines=[f'CHÚ BỘ ĐỘI EA V15.2 · {p["side"]} {p["symbol"]} · {t} ICT',*(f'{k.upper()}: {p[k]:.8g}' for k in ('entry','sl','tp1','tp2','tp3')),f'Phương pháp đồng thuận: {", ".join(selection.get("agreed_methods",[]))}']
     lines.append(f'{best["method"]}: TP1 lịch sử {best["rate"]}% / {best["n"]} mẫu (tham khảo).' if best else 'Chưa đủ mẫu thống kê lịch sử.')
     lines.append('Tín hiệu tham chiếu/demo; không phải xác suất thắng lệnh mới; chưa gồm phí.')
     return '\n'.join(lines)

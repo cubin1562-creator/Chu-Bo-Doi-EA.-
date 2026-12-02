@@ -57,6 +57,53 @@ from pathlib import Path
 active_symbol='XAU/USD'
 _snapshots={}
 _guard=threading.Lock()
+# Separate CPU scanner: never calls the provider, writes orders, or advances candle history.
+ANALYSIS_INTERVAL=5
+_inputs={}
+_analysis={}
+
+def publish_input(symbol,m,p,m1):
+    with _guard:
+        _inputs[symbol]=(m,p,m1)
+        _analysis.pop(symbol,None)
+
+def invalidate_input(symbol):
+    with _guard:
+        _inputs.pop(symbol,None)
+        _analysis.pop(symbol,None)
+
+def analysis_tick(symbol,now_ms=None):
+    from strategies import expanded,aggregate
+    now_ms=int(time.time()*1000) if now_ms is None else now_ms
+    with _guard: data=_inputs.get(symbol)
+    if not data:return None
+    m,p,m1=data
+    if not 0<=now_ms-p['ts']<=600000:
+        with _guard:
+            if _inputs.get(symbol) is data:_analysis.pop(symbol,None)
+        return None
+    v,values,_,zones=expanded(m,p,m1)
+    result=dict(ts=now_ms,bar_ts=p['ts'],signal=aggregate(v),values=values,zones=zones,interval_seconds=ANALYSIS_INTERVAL,mode='CLOSED_CANDLE_CACHE')
+    with _guard:
+        if _inputs.get(symbol) is data:_analysis[symbol]=result
+        else:return None
+    return result
+
+def analysis_state(symbol):
+    with _guard: result=_analysis.get(symbol)
+    return result if result and 0<=int(time.time()*1000)-result['ts']<=15000 and int(time.time()*1000)-result['bar_ts']<=600000 else None
+
+def run_analysis(bot):
+    while True:
+        started=time.monotonic()
+        with _guard: symbols=list(_inputs) if bot.SOURCE=='twelvedata' else [bot.SYMBOL]
+        for symbol in symbols:
+            try:analysis_tick(symbol)
+            except Exception:
+                with _guard:_analysis.pop(symbol,None)
+                print('ANALYSIS: calculation failed',flush=True)
+        time.sleep(max(0,ANALYSIS_INTERVAL-(time.monotonic()-started)))
+
 
 def market_state(symbol):
     global active_symbol
@@ -64,7 +111,7 @@ def market_state(symbol):
         active_symbol=symbol
         result=dict(_snapshots.get(symbol,dict(symbol=symbol,bars=[],scans=[],feed_ok=False,feed_status='Đang chờ lượt lấy dữ liệu cho '+symbol)))
     if result.get('today',{}).get('date')!=datetime.now(timezone(timedelta(hours=7))).date().isoformat(): result.pop('today',None)
-    result.update(source='twelvedata',server_time=int(time.time()*1000),mode='SIGNALS_ONLY')
+    result.update(analysis=analysis_state(symbol),analysis_interval_seconds=ANALYSIS_INTERVAL,source='twelvedata',server_time=int(time.time()*1000),mode='SIGNALS_ONLY')
     return result
 
 class Budget:
@@ -106,9 +153,11 @@ def run(bot):
                 if symbol not in initialized: bot.init(db);initialized.add(symbol)
                 out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends={})
                 if out["status"]!="ignored_duplicate_or_old": bot.paper.process(bot.paper_path(),p,out)
-                result=bot.state(db);result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),feed_status='Đã đọc Twelve Data; M1/M5 kiểm tra mỗi 5 phút, M15 tổng hợp M5.'+m1note)
+                publish_input(symbol,m,p,m1)
+                result=bot.state(db);result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),feed_status='Twelve Data: tải nến mỗi 5 phút; tính lại 7 phương pháp mỗi 5 giây trên nến đã đóng; M15 tổng hợp M5.'+m1note)
                 with _guard: _snapshots[symbol]=result
             except Exception as exc:
+                invalidate_input(symbol)
                 message=str(exc) if isinstance(exc,ValueError) else 'Lỗi kết nối hoặc dữ liệu; kiểm tra Render Logs.'
                 with _guard:
                     result=dict(_snapshots.get(symbol,dict(symbol=symbol,bars=[],scans=[])))

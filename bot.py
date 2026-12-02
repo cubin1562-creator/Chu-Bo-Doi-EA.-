@@ -107,6 +107,7 @@ def record_webhook(raw):
             m1=[json.loads(r[0]) for r in c.execute('SELECT payload FROM minutes WHERE ts<=? ORDER BY ts DESC LIMIT 1500',(t,))][::-1]
         p,_=feed.make_payload(m,SYMBOL);out=record(p,expanded(m,p,m1),trends={})
         if out['status']!='ignored_duplicate_or_old':paper.process(paper_path(),p,out)
+        feed.publish_input(SYMBOL,m,p,m1)
         return out
 
 def state(db=None):
@@ -139,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/': return self.reply(200,(ROOT/'dashboard.html').read_bytes(),'text/html; charset=utf-8')
         assets={'/manifest.webmanifest':'application/manifest+json','/icon-192.png':'image/png','/icon-512.png':'image/png','/sw.js':'application/javascript','/offline.html':'text/html; charset=utf-8'}
         if path in assets: return self.reply(200,(ROOT/path[1:]).read_bytes(),assets[path])
-        if path=='/health': return self.reply(200,{'status':'ok','mode':'PAPER_ONLY','version':VERSION})
+        if path=='/health': return self.reply(200,{'status':'ok','mode':'PAPER_ONLY','version':VERSION,'analysis_interval_seconds':5})
         if path=='/api/state':
             if SOURCE=='twelvedata':
                 import feed
@@ -149,6 +150,8 @@ class Handler(BaseHTTPRequestHandler):
                 result['paper']=paper.snapshot(paper_path()); result['mode']='PAPER_ONLY'
                 return self.reply(200,result)
             result=state()
+            import feed
+            result.update(analysis=feed.analysis_state(SYMBOL),analysis_interval_seconds=feed.ANALYSIS_INTERVAL)
             result['paper']=paper.snapshot(paper_path()); result['mode']='PAPER_ONLY'
             return self.reply(200,result)
         return self.reply(404,{'error':'not found'})
@@ -166,25 +169,27 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error: self.reply(503,{'error':'database unavailable'})
 
 if __name__=='__main__':
-    print('BOOT V15.1: Python started; checking configuration',flush=True)
+    print('BOOT V15.2: Python started; checking configuration',flush=True)
     if SOURCE not in ('tradingview','twelvedata'): raise SystemExit('DATA_SOURCE không hợp lệ')
     if SOURCE=='tradingview' and len(TOKEN)<32: raise SystemExit('Đặt TV_WEBHOOK_TOKEN ít nhất 32 ký tự ngẫu nhiên.')
     if SOURCE=='twelvedata' and not os.getenv('TWELVEDATA_API_KEY'): raise SystemExit('Thiếu TWELVEDATA_API_KEY')
     if os.getenv('SINGLE_PORT')=='1' and len(os.getenv('DASHBOARD_PASSWORD',''))<16: raise SystemExit('DASHBOARD_PASSWORD phải ít nhất 16 ký tự')
     if SOURCE=='tradingview': DB=DB.with_name('v15_'+DB.name)
-    print('BOOT V15.1: configuration OK; initializing database',flush=True)
+    print('BOOT V15.2: configuration OK; initializing database',flush=True)
     init()
-    print('BOOT V15.1: database ready',flush=True)
+    print('BOOT V15.2: database ready',flush=True)
     port=int(os.getenv('PORT','8000'))
     server=ThreadingHTTPServer((BIND,port),Handler)
-    print(f'BOOT V15.1: HTTP listening on {BIND}:{port}; health=/health',flush=True)
+    print(f'BOOT V15.2: HTTP listening on {BIND}:{port}; health=/health',flush=True)
     if alerts.enabled():
         import sys
         threading.Thread(target=alerts.run,args=(sys.modules[__name__],),daemon=True).start()
+    import feed, sys
+    threading.Thread(target=feed.run_analysis,args=(sys.modules[__name__],),daemon=True).start()
+    print('BOOT V15.2: cached analysis worker, 5 seconds',flush=True)
     if SOURCE=='twelvedata':
-        import feed, sys
         threading.Thread(target=feed.run,args=(sys.modules[__name__],),daemon=True).start()
-        print('BOOT V15.1: market data worker started',flush=True)
+        print('BOOT V15.2: market data worker started',flush=True)
     elif os.getenv('SINGLE_PORT')!='1':
         hook=ThreadingHTTPServer((BIND,8001),Handler)
         threading.Thread(target=hook.serve_forever,daemon=True).start()
