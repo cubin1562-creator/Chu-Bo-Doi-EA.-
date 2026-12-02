@@ -16,4 +16,10 @@ class ScannerTests(unittest.TestCase):
     def test_expired_input(self):
         self.assertIsNotNone(feed.analysis_tick(self.symbol,self.t+1));self.assertIsNone(feed.analysis_tick(self.symbol,self.t+600001));self.assertIsNone(feed.analysis_state(self.symbol))
     def test_invalidated_input(self):
-        feed.analysis_tick(self.symbol,self.t+1);feed.invalidate_input(self.symbol);self.assertIsNone(feed.analysis_tick(self.symbol,self.t+6000));self.assertIsNone(feed.analysis_state(self.symbol))
+        feed.analysis_tick(self.symbol,self.t+1);feed.invalidate_input(self.symbol);self.assertIsNone(feed.analysis_tick(self.symbol,self.t+3000));self.assertIsNone(feed.analysis_state(self.symbol))
+    def test_scanner_freshness_window(self):
+        result=feed.analysis_tick(self.symbol,self.t+1000)
+        with patch('feed.time.time',return_value=(result['ts']+14999)/1000):
+            self.assertIsNotNone(feed.analysis_state(self.symbol))
+        with patch('feed.time.time',return_value=(result['ts']+15001)/1000):
+            self.assertIsNone(feed.analysis_state(self.symbol))

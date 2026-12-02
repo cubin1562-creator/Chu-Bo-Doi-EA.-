@@ -59,12 +59,18 @@ _snapshots={}
 _guard=threading.Lock()
 # Separate CPU scanner: never calls the provider, writes orders, or advances candle history.
 ANALYSIS_INTERVAL=5
+ANALYSIS_MAX_AGE_MS=3*ANALYSIS_INTERVAL*1000
+# One API request per minute, or five-minute economy mode.
+DATA_INTERVAL=int(os.getenv("DATA_INTERVAL_SECONDS","60"))
+if DATA_INTERVAL not in (60,300): raise ValueError("DATA_INTERVAL_SECONDS must be 60 or 300")
+DAILY_LIMIT=int(os.getenv("DATA_DAILY_LIMIT","700"))
+if DAILY_LIMIT<1: raise ValueError("DATA_DAILY_LIMIT must be positive")
 _inputs={}
 _analysis={}
 
-def publish_input(symbol,m,p,m1):
+def publish_input(symbol,m,p,m1,asof=None):
     with _guard:
-        _inputs[symbol]=(m,p,m1)
+        _inputs[symbol]=(m,p,m1,asof)
         _analysis.pop(symbol,None)
 
 def invalidate_input(symbol):
@@ -77,13 +83,13 @@ def analysis_tick(symbol,now_ms=None):
     now_ms=int(time.time()*1000) if now_ms is None else now_ms
     with _guard: data=_inputs.get(symbol)
     if not data:return None
-    m,p,m1=data
-    if not 0<=now_ms-p['ts']<=600000:
+    m,p,m1,asof=data
+    if not 0<=now_ms-p['ts']<=600000 or (asof is not None and not 0<=now_ms-asof<=120000):
         with _guard:
             if _inputs.get(symbol) is data:_analysis.pop(symbol,None)
         return None
-    v,values,_,zones=expanded(m,p,m1)
-    result=dict(ts=now_ms,bar_ts=p['ts'],signal=aggregate(v),values=values,zones=zones,interval_seconds=ANALYSIS_INTERVAL,mode='CLOSED_CANDLE_CACHE')
+    v,values,_,zones=expanded(m,p,m1,asof=asof)
+    result=dict(ts=now_ms,bar_ts=p['ts'],data_ts=asof or p['ts'],minute_feed=asof is not None,signal=aggregate(v),values=values,zones=zones,interval_seconds=ANALYSIS_INTERVAL,mode='CLOSED_M1_M5_CACHE')
     with _guard:
         if _inputs.get(symbol) is data:_analysis[symbol]=result
         else:return None
@@ -91,7 +97,7 @@ def analysis_tick(symbol,now_ms=None):
 
 def analysis_state(symbol):
     with _guard: result=_analysis.get(symbol)
-    return result if result and 0<=int(time.time()*1000)-result['ts']<=15000 and int(time.time()*1000)-result['bar_ts']<=600000 else None
+    return result if result and 0<=int(time.time()*1000)-result['ts']<=ANALYSIS_MAX_AGE_MS and int(time.time()*1000)-result['bar_ts']<=600000 and (result.get('minute_feed') is False or int(time.time()*1000)-result['data_ts']<=120000) else None
 
 def run_analysis(bot):
     while True:
@@ -111,7 +117,7 @@ def market_state(symbol):
         active_symbol=symbol
         result=dict(_snapshots.get(symbol,dict(symbol=symbol,bars=[],scans=[],feed_ok=False,feed_status='Đang chờ lượt lấy dữ liệu cho '+symbol)))
     if result.get('today',{}).get('date')!=datetime.now(timezone(timedelta(hours=7))).date().isoformat(): result.pop('today',None)
-    result.update(analysis=analysis_state(symbol),analysis_interval_seconds=ANALYSIS_INTERVAL,source='twelvedata',server_time=int(time.time()*1000),mode='SIGNALS_ONLY')
+    result.update(analysis=analysis_state(symbol),analysis_interval_seconds=ANALYSIS_INTERVAL,source_candle_interval_seconds=DATA_INTERVAL,source='twelvedata',server_time=int(time.time()*1000),mode='SIGNALS_ONLY')
     return result
 
 class Budget:
@@ -128,39 +134,44 @@ class Budget:
         self.path.write_text(json.dumps({'day':day,'count':count+1})); self.minute.append(now)
 
 def run(bot):
-    cache={}; slots={}; initialized=set(); budget=Budget(bot.DB.parent/'v7_budget.json')
+    slots={}; initialized=set(); budget=Budget(bot.DB.parent/'v7_budget.json',DAILY_LIMIT)
+    from strategies import expanded,resample,contiguous
     while True:
-        now=int(time.time()); slot=(now-25)//300
+        now=int(time.time()); slot=(now-5)//DATA_INTERVAL
         with _guard: symbol=active_symbol
         try:
             position=bot.paper.snapshot(bot.paper_path()).get("position")
             if position: symbol=position["symbol"]
         except Exception:
             print("PAPER: không đọc được sổ mô phỏng",flush=True)
-        if slots.get((symbol,'5min'))!=slot:
-            slots[(symbol,'5min')]=slot
+        if slots.get(symbol)!=slot:
+            slots[symbol]=slot
             try:
-                def get(iv):
-                    budget.take(time.time()); return fetch(iv,now,symbol)
-                m=get('5min')
-                if not m or now*1000-m[-1]['ts']>600000: raise ValueError('Chưa có nến M5 mới; thị trường có thể đóng hoặc dữ liệu trễ.')
-                m1=[]; m1note=''
-                try: m1=get('1min')
-                except Exception: m1note=' M1 chưa khả dụng; phương pháp đa khung N/A.'
-                p,hist=make_payload(m,symbol)
-                from strategies import expanded
+                budget.take(time.time()); m1=fetch('1min',now,symbol)
+                if not m1 or not 0<=now*1000-m1[-1]['ts']<=120000: raise ValueError('Chưa có nến M1 mới; thị trường có thể đóng hoặc dữ liệu trễ.')
+                m=resample(m1,300000,60000)
+                if not contiguous(m,300000,60): raise ValueError('Thiếu 60 nến M5 liên tục từ M1.')
+                p,hist=make_payload(m,symbol); latest=m1[-1]; t=latest['ts']
+                if not 0<=t-p['ts']<300000: raise ValueError('Thiếu nến M5 hoàn chỉnh gần nhất.')
                 db=bot.DB.parent/('v15_'+symbol.replace('/','_')+'.sqlite3')
                 if symbol not in initialized: bot.init(db);initialized.add(symbol)
-                out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends={})
+                out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends={},allow_alert=(t==p['ts']))
                 if out["status"]!="ignored_duplicate_or_old": bot.paper.process(bot.paper_path(),p,out)
-                publish_input(symbol,m,p,m1)
-                result=bot.state(db);result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),feed_status='Twelve Data: tải nến mỗi 5 phút; tính lại 7 phương pháp mỗi 5 giây trên nến đã đóng; M15 tổng hợp M5.'+m1note)
+                result=bot.state(db)
+                if t!=p['ts']:
+                    gap=bool(not result['scans'] or result['scans'][0].get('gap'))
+                    current=bot.record_minute(p,m1,expanded(m,p,m1,asof=t),db,gap=gap)
+                    # Only the separate alert journal changes, not M5 backtest/paper history.
+                    result=bot.state(db)
+                else: current=result['scans'][0] if result['scans'] else None
+                publish_input(symbol,m,p,m1,asof=t)
+                result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),current_scan=current,quote=latest,feed_status=f'Twelve Data: M1 mỗi {DATA_INTERVAL//60} phút; M5/M15 từ nến đóng; phân tích mỗi 5 giây. Hạn mức app {DAILY_LIMIT} lượt/ngày.')
                 with _guard: _snapshots[symbol]=result
             except Exception as exc:
                 invalidate_input(symbol)
                 message=str(exc) if isinstance(exc,ValueError) else 'Lỗi kết nối hoặc dữ liệu; kiểm tra Render Logs.'
                 with _guard:
                     result=dict(_snapshots.get(symbol,dict(symbol=symbol,bars=[],scans=[])))
-                    result.update(feed_ok=False,feed_status=message);_snapshots[symbol]=result
+                    result.update(feed_ok=False,feed_status=message,current_scan=None);_snapshots[symbol]=result
                 print('FEED',symbol,message,flush=True)
-        time.sleep(5)
+        time.sleep(2)

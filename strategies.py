@@ -3,7 +3,7 @@ import statistics as st
 from feed import ema,wilder
 
 METHODS=('EMA Trend Pullback','SMC + ICT M1, M5, M15','VWAP Scalping M1, M5','Bollinger Bands + RSI','Breakout + Retest','Price Action','Supertrend + ADX')
-VERSION='15.2'
+VERSION='15.4'
 def sign(x): return (x>0)-(x<0)
 def contiguous(m,step,n):
     return len(m)>=n and all(y['ts']-x['ts']==step for x,y in zip(m[-n:],m[-n+1:]))
@@ -86,13 +86,13 @@ def vwap_setup(m,step):
     v=1 if a['close']>=prev and b['low']<=vw<b['close'] and b['close']>b['open'] else -1 if a['close']<=prev and b['high']>=vw>b['close'] and b['close']<b['open'] else 0
     return v,vw
 
-def expanded(m,p,m1=None):
+def expanded(m,p,m1=None,asof=None):
     v={k:None for k in METHODS};d={k:'Thiếu nến liên tục' for k in METHODS};zones=[]
     def add(i,x,detail):v[METHODS[i]]=x;d[METHODS[i]]=detail
     def zone(label,lo,hi,side):zones.append(dict(label=label,low=lo,high=hi,side=side))
     if not contiguous(m,300000,60):return v,d,None,zones
-    t=m[-1]['ts'];m1=[x for x in (m1 or []) if x['ts']<=t];m15=resample(m);m15=[x for x in m15 if x['ts']<=t]
-    m1ok=bool(m1 and m1[-1]['ts']==t and contiguous(m1,60000,30));m15ok=bool(m15 and t-m15[-1]['ts']<900000 and contiguous(m15,900000,30))
+    t=m[-1]['ts']; mt=t if asof is None else asof; m1=[x for x in (m1 or []) if x['ts']<=mt];m15=resample(m);m15=[x for x in m15 if x['ts']<=t]
+    m1ok=bool(m1 and m1[-1]['ts']==mt and contiguous(m1,60000,30));m15ok=bool(m15 and t-m15[-1]['ts']<900000 and contiguous(m15,900000,30))
     c=[x['close'] for x in m];b=m[-1];a=m[-2];price=c[-1];e20=ema(c,20)[-1];e50=ema(c,50)[-1];atr=p['atr'];trend=sign(e20-e50)
     pull=1 if trend==1 and a['close']>e50 and b['low']<=e20<price and price>b['open'] else -1 if trend==-1 and a['close']<e50 and b['high']>=e20>price and price<b['open'] else 0
     add(0,pull,f'M5 · EMA20 {e20:.6g} / EMA50 {e50:.6g} · hồi và đóng theo xu hướng');zone('EMA20',e20,e20,trend)
