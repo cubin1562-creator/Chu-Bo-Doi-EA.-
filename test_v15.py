@@ -5,7 +5,7 @@ class V15(unittest.TestCase):
  def test_catalog(self):self.assertEqual(s.METHODS,('EMA Trend Pullback','SMC + ICT M1, M5, M15','VWAP Scalping M1, M5','Bollinger Bands + RSI','Breakout + Retest','Price Action','Supertrend + ADX'))
  def test_all_vote_combinations(self):
   for v in itertools.product((None,0,1,-1),repeat=7):
-   sig=s.aggregate(dict(zip(s.METHODS,v)));want='BUY' if v.count(1)>=2 and -1 not in v else 'SELL' if v.count(-1)>=2 and 1 not in v else 'WAIT';self.assertEqual(sig['side'],want)
+   sig=s.aggregate(dict(zip(s.METHODS,v)));want='BUY' if v.count(1)>v.count(-1) else 'SELL' if v.count(-1)>v.count(1) else 'WAIT';self.assertEqual(sig['side'],want)
    p={'side':want} if want!='WAIT' else None
    self.assertEqual(selector.choose(sig,{},p)['status'],'ALERT' if p else 'WAIT')
  def test_guard(self):

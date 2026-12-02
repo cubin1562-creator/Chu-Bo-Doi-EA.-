@@ -33,7 +33,7 @@ def parse(raw,interval,now):
     return [result[t] for t in sorted(result)]
 
 def fetch(interval,now,symbol='XAU/USD'):
-    params=urlencode({'symbol':symbol,'interval':interval,'outputsize':1500 if interval=='1min' else 300,'timezone':'UTC','apikey':os.environ['TWELVEDATA_API_KEY']})
+    params=urlencode({'symbol':symbol,'interval':interval,'outputsize':3000 if interval=='1min' else 300,'timezone':'UTC','apikey':os.environ['TWELVEDATA_API_KEY']})
     try:
         with urlopen('https://api.twelvedata.com/time_series?'+params,timeout=15) as r:
             return parse(json.load(r),interval,now)
@@ -89,7 +89,7 @@ def analysis_tick(symbol,now_ms=None):
             if _inputs.get(symbol) is data:_analysis.pop(symbol,None)
         return None
     v,values,_,zones=expanded(m,p,m1,asof=asof)
-    result=dict(ts=now_ms,bar_ts=p['ts'],data_ts=asof or p['ts'],minute_feed=asof is not None,signal=aggregate(v),values=values,zones=zones,interval_seconds=ANALYSIS_INTERVAL,mode='CLOSED_M1_M5_CACHE')
+    result=dict(ts=now_ms,bar_ts=p['ts'],data_ts=asof or p['ts'],minute_feed=asof is not None,signal=aggregate(v),values=values,zones=zones,interval_seconds=ANALYSIS_INTERVAL,mode='CLOSED_M1_M5_M15_M30_CACHE')
     with _guard:
         if _inputs.get(symbol) is data:_analysis[symbol]=result
         else:return None
@@ -150,10 +150,10 @@ def run(bot):
                 budget.take(time.time()); m1=fetch('1min',now,symbol)
                 if not m1 or not 0<=now*1000-m1[-1]['ts']<=120000: raise ValueError('Chưa có nến M1 mới; thị trường có thể đóng hoặc dữ liệu trễ.')
                 m=resample(m1,300000,60000)
-                if not contiguous(m,300000,60): raise ValueError('Thiếu 60 nến M5 liên tục từ M1.')
+                if len(m)<60 or not contiguous(m,300000,2): raise ValueError('Thiếu lịch sử M5 từ M1.')
                 p,hist=make_payload(m,symbol); latest=m1[-1]; t=latest['ts']
                 if not 0<=t-p['ts']<300000: raise ValueError('Thiếu nến M5 hoàn chỉnh gần nhất.')
-                db=bot.DB.parent/('v15_'+symbol.replace('/','_')+'.sqlite3')
+                db=bot.DB.parent/('v155_'+symbol.replace('/','_')+'.sqlite3')
                 if symbol not in initialized: bot.init(db);initialized.add(symbol)
                 out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends={},allow_alert=(t==p['ts']))
                 if out["status"]!="ignored_duplicate_or_old": bot.paper.process(bot.paper_path(),p,out)
@@ -165,7 +165,7 @@ def run(bot):
                     result=bot.state(db)
                 else: current=result['scans'][0] if result['scans'] else None
                 publish_input(symbol,m,p,m1,asof=t)
-                result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),current_scan=current,quote=latest,feed_status=f'Twelve Data: M1 mỗi {DATA_INTERVAL//60} phút; M5/M15 từ nến đóng; phân tích mỗi 5 giây. Hạn mức app {DAILY_LIMIT} lượt/ngày.')
+                result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),current_scan=current,quote=latest,feed_status=f'Twelve Data: M1 mỗi {DATA_INTERVAL//60} phút; M5/M15/M30 từ nến đóng; phân tích mỗi 5 giây. Hạn mức app {DAILY_LIMIT} lượt/ngày.')
                 with _guard: _snapshots[symbol]=result
             except Exception as exc:
                 invalidate_input(symbol)

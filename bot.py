@@ -58,14 +58,14 @@ def record(p, advanced=None, symbol=None, db=None, trends=None, allow_alert=True
         if last is not None and ts<=last: return {'status':'ignored_duplicate_or_old'}
         gap=last is not None and ts-last>300000
         plan=None; side=signal['side']
-        why='Chưa đủ 2 phương pháp cùng hướng hoặc còn tín hiệu trái chiều.'
+        why='Chưa có phương pháp đủ tín hiệu hoặc hòa phiếu.'
         if gap: why='Gián đoạn dữ liệu: không phát tín hiệu ở nến đầu sau khoảng trống.'
         elif side!='WAIT':
             d=max(1.5*p['atr'],0.5) if p['symbol'] in ('XAU/USD','OANDA:XAUUSD') else 1.5*p['atr']; entry=p['close']; sign=1 if side=='BUY' else -1
             sl=entry-sign*d; tp=entry+sign*2*d; tp1=entry+sign*d; tp3=entry+sign*3*d
             if min(sl,tp,tp1,tp3)>0:
                 plan={'side':side,'ts':ts,'entry':entry,'sl':sl,'tp':tp,'tp1':tp1,'tp2':tp,'tp3':tp3,'risk_distance':d,'atr':p['atr']}
-                why=f"{side}: {max(signal['buy'],signal['sell'])}/{signal['total']} phương pháp khả dụng cùng hướng; không có phiếu trái chiều. Mức giá tham chiếu, không đặt lệnh."
+                why=f"{side}: {max(signal['buy'],signal['sell'])}/{signal['total']} phương pháp khả dụng cùng hướng; ưu tiên đa số. Mức giá tham chiếu, không đặt lệnh."
         method_results=journals.record(c,p,signal['votes'],values,trends or {},gap)
         consensus_plan=plan
         history=c.execute('SELECT b.payload,s.details FROM bars b JOIN scans s ON b.ts=s.ts WHERE b.ts<? ORDER BY b.ts DESC LIMIT 5000',(ts,)).fetchall()[::-1]
@@ -73,7 +73,7 @@ def record(p, advanced=None, symbol=None, db=None, trends=None, allow_alert=True
         previous=c.execute('SELECT MAX(ts) FROM ea_alerts').fetchone()[0]
         decision=selector.choose(signal,stats,plan,gap,previous is not None and ts-previous<selector.ALERT_COOLDOWN_MS)
         if not allow_alert and decision['status']=='ALERT':
-            decision.update(status='WAIT',reason='Đã có nến M1 mới hơn; chờ bộ lọc M1.')
+            decision.update(status='WAIT',reason='Đã có nến M1 mới hơn; chờ tín hiệu đa khung.')
         plan=dict(plan,symbol=p['symbol']) if decision['status']=='ALERT' else None
         why=decision['reason']
         if plan: alerts.enqueue(c,plan,decision)
@@ -83,24 +83,24 @@ def record(p, advanced=None, symbol=None, db=None, trends=None, allow_alert=True
         return {'status':'signal' if plan else 'watch',**details}
 
 def record_minute(p,m1,advanced,db,gap=False,now=None):
-    """Separate M1-confirmed alert, never add partial M5 bars to the historical ledger."""
+    """Separate multi-timeframe alert, never add partial M5 bars to the historical ledger."""
     from strategies import contiguous
     now=int(time.time()*1000) if now is None else now
     b=m1[-1]; t=b['ts']; signal=aggregate(advanced[0]); side=signal['side']; plan=None
     fresh=0<=now-t<=120000 and 0<t-p['ts']<300000 and contiguous(m1,60000,2)
-    confirm=(side=='BUY' and b['close']>b['open']) or (side=='SELL' and b['close']<b['open'])
+    confirm=side in ('BUY','SELL')
     if fresh and confirm and not gap:
         d=max(1.5*p['atr'],.5) if p['symbol'] in ('XAU/USD','OANDA:XAUUSD') else 1.5*p['atr']
         entry=b['close']; sign=1 if side=='BUY' else -1
         if min(entry-sign*d,entry+sign*3*d)>0 and d>0:
-            plan=dict(symbol=p['symbol'],side=side,ts=t,entry=entry,sl=entry-sign*d,tp1=entry+sign*d,tp2=entry+sign*2*d,tp=entry+sign*2*d,tp3=entry+sign*3*d,risk_distance=d,atr=p['atr'],basis='M1_CONFIRM_M5_CONTEXT')
+            plan=dict(symbol=p['symbol'],side=side,ts=t,entry=entry,sl=entry-sign*d,tp1=entry+sign*d,tp2=entry+sign*2*d,tp=entry+sign*2*d,tp3=entry+sign*3*d,risk_distance=d,atr=p['atr'],basis='MULTI_TF_M1_ENTRY')
     with LOCK,closing(sqlite3.connect(db)) as c,c:
         previous=c.execute('SELECT MAX(ts) FROM ea_alerts').fetchone()[0]
         history=c.execute('SELECT b.payload,s.details FROM bars b JOIN scans s ON b.ts=s.ts ORDER BY b.ts DESC LIMIT 5000').fetchall()[::-1]
         stats=selector.historical(history,p['symbol'])
         decision=selector.choose(signal,stats,plan,gap,previous is not None and t-previous<selector.ALERT_COOLDOWN_MS)
         if not fresh:decision.update(status='WAIT',reason='Nến M1 thiếu hoặc quá hạn.')
-        elif not confirm:decision.update(status='WAIT',reason='Chờ nến M1 xác nhận hướng của ít nhất 2/7 phương pháp.')
+        elif not confirm:decision.update(status='WAIT',reason='Chưa có tín hiệu 1/7 hoặc BUY/SELL hòa phiếu.')
         plan=plan if decision['status']=='ALERT' else None
         if plan:alerts.enqueue(c,plan,decision)
     return dict(ts=t,bar_ts=p['ts'],version=VERSION,signal=signal,values=advanced[1],zones=advanced[3],selection=decision,why=decision['reason'],plan=plan,gap=gap)
@@ -127,9 +127,9 @@ def record_webhook(raw):
         with LOCK,closing(sqlite3.connect(DB)) as c,c:
             last=c.execute('SELECT MAX(ts) FROM bars').fetchone()[0]
             if last is not None and t<=last:return {'status':'ignored_duplicate_or_old'}
-            m=[json.loads(r[0]) for r in c.execute('SELECT payload FROM bars ORDER BY ts DESC LIMIT 299')][::-1]+[b]
-            c.executemany('INSERT OR REPLACE INTO minutes VALUES (?,?)',[(x['ts'],json.dumps(x)) for x in mins]);c.execute('DELETE FROM minutes WHERE ts<?',(t-2*86400000,))
-            m1=[json.loads(r[0]) for r in c.execute('SELECT payload FROM minutes WHERE ts<=? ORDER BY ts DESC LIMIT 1500',(t,))][::-1]
+            m=[json.loads(r[0]) for r in c.execute('SELECT payload FROM bars ORDER BY ts DESC LIMIT 599')][::-1]+[b]
+            c.executemany('INSERT OR REPLACE INTO minutes VALUES (?,?)',[(x['ts'],json.dumps(x)) for x in mins]);c.execute('DELETE FROM minutes WHERE ts<?',(t-4*86400000,))
+            m1=[json.loads(r[0]) for r in c.execute('SELECT payload FROM minutes WHERE ts<=? ORDER BY ts DESC LIMIT 3000',(t,))][::-1]
         p,_=feed.make_payload(m,SYMBOL);out=record(p,expanded(m,p,m1),trends={})
         if out['status']!='ignored_duplicate_or_old':paper.process(paper_path(),p,out)
         feed.publish_input(SYMBOL,m,p,m1)
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in assets: return self.reply(200,(ROOT/path[1:]).read_bytes(),assets[path])
         if path=='/health':
             import feed
-            return self.reply(200,{'status':'ok','mode':'PAPER_ONLY','version':VERSION,'analysis_interval_seconds':feed.ANALYSIS_INTERVAL,'alert_cooldown_seconds':selector.ALERT_COOLDOWN_MS//1000,'source_candle_interval_seconds':feed.DATA_INTERVAL if SOURCE=='twelvedata' else 300})
+            return self.reply(200,{'status':'ok','mode':'PAPER_ONLY','version':VERSION,'analysis_interval_seconds':feed.ANALYSIS_INTERVAL,'alert_cooldown_seconds':selector.ALERT_COOLDOWN_MS//1000,'source_candle_interval_seconds':feed.DATA_INTERVAL if SOURCE=='twelvedata' else 300,'timeframes':['M1','M5','M15','M30'],'min_methods':1})
         if path=='/api/state':
             if SOURCE=='twelvedata':
                 import feed
@@ -196,27 +196,27 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error: self.reply(503,{'error':'database unavailable'})
 
 if __name__=='__main__':
-    print('BOOT V15.4: Python started; checking configuration',flush=True)
+    print('BOOT V15.5: Python started; checking configuration',flush=True)
     if SOURCE not in ('tradingview','twelvedata'): raise SystemExit('DATA_SOURCE không hợp lệ')
     if SOURCE=='tradingview' and len(TOKEN)<32: raise SystemExit('Đặt TV_WEBHOOK_TOKEN ít nhất 32 ký tự ngẫu nhiên.')
     if SOURCE=='twelvedata' and not os.getenv('TWELVEDATA_API_KEY'): raise SystemExit('Thiếu TWELVEDATA_API_KEY')
     if os.getenv('SINGLE_PORT')=='1' and len(os.getenv('DASHBOARD_PASSWORD',''))<16: raise SystemExit('DASHBOARD_PASSWORD phải ít nhất 16 ký tự')
-    if SOURCE=='tradingview': DB=DB.with_name('v15_'+DB.name)
-    print('BOOT V15.4: configuration OK; initializing database',flush=True)
+    if SOURCE=='tradingview': DB=DB.with_name('v155_'+DB.name)
+    print('BOOT V15.5: configuration OK; initializing database',flush=True)
     init()
-    print('BOOT V15.4: database ready',flush=True)
+    print('BOOT V15.5: database ready',flush=True)
     port=int(os.getenv('PORT','8000'))
     server=ThreadingHTTPServer((BIND,port),Handler)
-    print(f'BOOT V15.4: HTTP listening on {BIND}:{port}; health=/health',flush=True)
+    print(f'BOOT V15.5: HTTP listening on {BIND}:{port}; health=/health',flush=True)
     if alerts.enabled():
         import sys
         threading.Thread(target=alerts.run,args=(sys.modules[__name__],),daemon=True).start()
     import feed, sys
     threading.Thread(target=feed.run_analysis,args=(sys.modules[__name__],),daemon=True).start()
-    print('BOOT V15.4: cached analysis worker, 5 seconds',flush=True)
+    print('BOOT V15.5: cached analysis worker, 5 seconds',flush=True)
     if SOURCE=='twelvedata':
         threading.Thread(target=feed.run,args=(sys.modules[__name__],),daemon=True).start()
-        print('BOOT V15.4: market data worker started',flush=True)
+        print('BOOT V15.5: market data worker started',flush=True)
     elif os.getenv('SINGLE_PORT')!='1':
         hook=ThreadingHTTPServer((BIND,8001),Handler)
         threading.Thread(target=hook.serve_forever,daemon=True).start()

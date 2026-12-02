@@ -22,9 +22,9 @@ class MinuteTests(unittest.TestCase):
    self.assertEqual(c.execute('select count(*) from bars').fetchone()[0],1);self.assertEqual(c.execute('select count(*) from ea_alerts').fetchone()[0],3)
  def test_minute_stale_conflict_gap(self):
   m=bars(60000,self.t+60000,30);m[-1].update(open=100,close=101)
-  for a,gap,now in [(self.a,True,self.t+61000),(self.a,False,self.t+181000),((dict(zip(s.METHODS,[1,1,-1])),{},None,[]),False,self.t+61000)]:
+  for a,gap,now in [(self.a,True,self.t+61000),(self.a,False,self.t+181000),((dict(zip(s.METHODS,[1,0,-1])),{},None,[]),False,self.t+61000)]:
    self.assertIsNone(bot.record_minute(self.p,m,a,self.db,gap=gap,now=now)['plan'])
-  m[-1]['close']=99;self.assertIsNone(bot.record_minute(self.p,m,self.a,self.db,now=self.t+61000)['plan'])
+  m[-1]['close']=99;self.assertIsNotNone(bot.record_minute(self.p,m,(dict(zip(s.METHODS,[1])),{},None,[]),self.db,now=self.t+61000)['plan'])
  def test_resample_m1_to_m5_no_partial(self):
   m=bars(60000,self.t+120000,1502);r=s.resample(m,300000,60000);self.assertEqual(r[-1]['ts'],self.t);self.assertEqual(len(r),300)
  def test_m1_context_uses_latest_closed_minute(self):

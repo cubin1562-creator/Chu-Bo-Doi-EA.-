@@ -1,7 +1,7 @@
 """Independent hypothetical strategy journals."""
 import json
 from strategies import METHODS
-TF=('M5','M1/M5/M15','M1/M5','M5','M5','M5','M5')
+TF=('M1/M5/M15/M30',)*7
 def init(c):
     c.execute('CREATE TABLE IF NOT EXISTS method_trades (symbol TEXT, method TEXT, ts INTEGER, payload TEXT NOT NULL, PRIMARY KEY(symbol,method,ts))')
 

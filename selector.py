@@ -38,10 +38,10 @@ def choose(signal, stats, plan, gap=False, cooldown=False):
         ranked.append(dict(method=m,side='BUY' if d==1 else 'SELL',n=a.get('n',0),rate=a.get('rate'),lower95=a.get('lower95'),qualified=a.get('qualified',False)))
     ranked.sort(key=lambda x:(x['qualified'],x['lower95'] if x['lower95'] is not None else -1,x['n']),reverse=True)
     agreed=[x for x in ranked if plan and x['side']==plan['side']]
-    conflict=bool(plan and any(x['side']!=plan['side'] for x in ranked))
-    reason='Đồng thuận ít nhất 2/7 phương pháp; tỷ lệ lịch sử chỉ tham khảo.'
+    conflict=bool(plan and len(agreed)<=len(ranked)-len(agreed))
+    reason='Ít nhất 1/7 phương pháp; ưu tiên đa số; tỷ lệ lịch sử chỉ tham khảo.'
     if gap:reason='Dữ liệu gián đoạn.'
-    elif not plan or len(agreed)<2 or conflict:reason='Chưa đủ 2 phương pháp cùng hướng hoặc có xung đột.'
+    elif not plan or len(agreed)<1 or conflict:reason='Chưa có phương pháp đủ tín hiệu hoặc BUY/SELL hòa phiếu.'
     elif cooldown:reason='Đã báo lệnh trong 1 phút gần nhất; tránh lặp.'
-    ok=bool(plan and not gap and len(agreed)>=2 and not conflict and not cooldown)
+    ok=bool(plan and not gap and len(agreed)>=1 and not conflict and not cooldown)
     return dict(status='ALERT' if ok else 'WAIT',reason=reason,ranked=ranked,agreed_methods=[x['method'] for x in agreed],qualified_methods=[x['method'] for x in agreed if x['qualified']],best=next((x for x in agreed if x['n']>=MIN_N and x['rate'] is not None),None),min_n=MIN_N,min_rate=MIN_RATE,basis='TP1 trước SL trong 12 nến M5; cùng mã và hướng; trước phí; chỉ tham khảo, không phải điều kiện phát lệnh.')

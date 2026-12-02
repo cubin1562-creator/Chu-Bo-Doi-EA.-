@@ -11,9 +11,9 @@ def enqueue(c,p,selection):
 def history(c):return [dict(json.loads(p),delivery=d) for p,d in c.execute('SELECT payload,delivery FROM ea_alerts ORDER BY ts DESC LIMIT 30')]
 def message(p):
     selection=p['selection']; best=selection.get('best'); t=datetime.fromtimestamp(p['ts']/1000,timezone(timedelta(hours=7))).strftime('%d/%m %H:%M')
-    lines=[f'CHÚ BỘ ĐỘI EA V15.4 · {p["side"]} {p["symbol"]} · {t} ICT',*(f'{k.upper()}: {p[k]:.8g}' for k in ('entry','sl','tp1','tp2','tp3')),f'Phương pháp đồng thuận: {", ".join(selection.get("agreed_methods",[]))}']
+    lines=[f'CHÚ BỘ ĐỘI EA V15.5 · {p["side"]} {p["symbol"]} · {t} ICT',*(f'{k.upper()}: {p[k]:.8g}' for k in ('entry','sl','tp1','tp2','tp3')),f'Phương pháp đồng thuận: {", ".join(selection.get("agreed_methods",[]))}']
     lines.append(f'{best["method"]}: TP1 lịch sử {best["rate"]}% / {best["n"]} mẫu (tham khảo).' if best else 'Chưa đủ mẫu thống kê lịch sử.')
-    if p.get('basis')=='M1_CONFIRM_M5_CONTEXT':lines.append('M1 xác nhận trên bối cảnh M5 đã đóng; không nằm trong thống kê giao dịch M5.')
+    if p.get('basis')=='MULTI_TF_M1_ENTRY':lines.append('Tín hiệu đa khung, entry theo M1; không nằm trong thống kê giao dịch M5.')
     lines.append('Tín hiệu tham chiếu/demo; không phải xác suất thắng lệnh mới; chưa gồm phí.')
     return '\n'.join(lines)
 def send(p):
@@ -35,7 +35,7 @@ def deliver(db,now=None):
 def run(bot):
     while True:
         try:
-            paths=[bot.DB] if bot.SOURCE=='tradingview' else list(bot.DB.parent.glob('v15_*.sqlite3'))
+            paths=[bot.DB] if bot.SOURCE=='tradingview' else list(bot.DB.parent.glob('v155_*.sqlite3'))
             for db in paths:
                 if db.exists():deliver(db)
         except Exception:print('EA alert delivery: database error',flush=True)

@@ -3,7 +3,8 @@ import statistics as st
 from feed import ema,wilder
 
 METHODS=('EMA Trend Pullback','SMC + ICT M1, M5, M15','VWAP Scalping M1, M5','Bollinger Bands + RSI','Breakout + Retest','Price Action','Supertrend + ADX')
-VERSION='15.4'
+VERSION='15.5'
+FRAMES=('M1','M5','M15','M30')
 def sign(x): return (x>0)-(x<0)
 def contiguous(m,step,n):
     return len(m)>=n and all(y['ts']-x['ts']==step for x,y in zip(m[-n:],m[-n+1:]))
@@ -86,46 +87,64 @@ def vwap_setup(m,step):
     v=1 if a['close']>=prev and b['low']<=vw<b['close'] and b['close']>b['open'] else -1 if a['close']<=prev and b['high']>=vw>b['close'] and b['close']<b['open'] else 0
     return v,vw
 
-def expanded(m,p,m1=None,asof=None):
+def scan_frame(m,step):
     v={k:None for k in METHODS};d={k:'Thiếu nến liên tục' for k in METHODS};zones=[]
     def add(i,x,detail):v[METHODS[i]]=x;d[METHODS[i]]=detail
     def zone(label,lo,hi,side):zones.append(dict(label=label,low=lo,high=hi,side=side))
-    if not contiguous(m,300000,60):return v,d,None,zones
-    t=m[-1]['ts']; mt=t if asof is None else asof; m1=[x for x in (m1 or []) if x['ts']<=mt];m15=resample(m);m15=[x for x in m15 if x['ts']<=t]
-    m1ok=bool(m1 and m1[-1]['ts']==mt and contiguous(m1,60000,30));m15ok=bool(m15 and t-m15[-1]['ts']<900000 and contiguous(m15,900000,30))
-    c=[x['close'] for x in m];b=m[-1];a=m[-2];price=c[-1];e20=ema(c,20)[-1];e50=ema(c,50)[-1];atr=p['atr'];trend=sign(e20-e50)
+    # Require enough history for EMA50 and a continuous recent indicator window.
+    if len(m)<60 or not contiguous(m,step,30):return v,d,None,zones
+    c=[x['close'] for x in m];b=m[-1];a=m[-2];price=c[-1];e20=ema(c,20)[-1];e50=ema(c,50)[-1];atr=max(wilder(tr_dm(m)[0],14),1e-12);trend=sign(e20-e50)
     pull=1 if trend==1 and a['close']>e50 and b['low']<=e20<price and price>b['open'] else -1 if trend==-1 and a['close']<e50 and b['high']>=e20>price and price<b['open'] else 0
-    add(0,pull,f'M5 · EMA20 {e20:.6g} / EMA50 {e50:.6g} · hồi và đóng theo xu hướng');zone('EMA20',e20,e20,trend)
-    s5,z=smc_setup(m);s1=structure(m1) if m1ok else None;s15=structure(m15) if m15ok else None
-    add(1,combine(s1,s5,s15),f'M1 cấu trúc {s1} · M5 sweep/BOS/FVG {s5} · M15 cấu trúc {s15} · OHLC ước tính')
-    if z:zone('FVG M5',*z,s5)
-    w1,l1=vwap_setup(m1,60000) if m1ok else (None,None);w5,l5=vwap_setup(m,300000)
-    add(2,combine(w1,w5),f'M1 {w1} / M5 {w5} · VWAP phiên UTC, cần volume nguồn và đủ nến từ 00:00 UTC' if None in (w1,w5) else f'M1 VWAP {l1:.6g} / M5 VWAP {l5:.6g} · cùng hướng retest')
-    if l5 is not None:zone('VWAP M5',l5,l5,w5)
+    add(0,pull,f'EMA20 {e20:.6g} / EMA50 {e50:.6g} · hồi và đóng theo xu hướng');zone('EMA20',e20,e20,trend)
+    sv,z=smc_setup(m)
+    add(1,sv,f'Sweep/BOS/FVG {sv} · cấu trúc {structure(m)} · OHLC ước tính')
+    if z:zone('FVG',*z,sv)
+    w,l=vwap_setup(m,step)
+    add(2,w,'VWAP phiên UTC: thiếu volume hoặc nến' if l is None else f'VWAP {l:.6g} · retest')
+    if l is not None:zone('VWAP',l,l,w)
     def bands(xs):
         mid=st.mean(xs[-20:]);sd=st.pstdev(xs[-20:]);return mid-2*sd,mid+2*sd
     lo,hi=bands(c);plo,phi=bands(c[:-1]);r=rsi(c);pr=rsi(c[:-1]);adx,up,dn=adx_dmi(m)
     bb=1 if a['close']<plo and lo<price<hi and pr<=30 and r>pr and adx<25 else -1 if a['close']>phi and lo<price<hi and pr>=70 and r<pr and adx<25 else 0
-    add(3,bb,f'M5 · BB20/2 · RSI14 {r:.1f} · ADX {adx:.1f} · hồi vào dải');zone('BB dưới',lo,lo,1);zone('BB trên',hi,hi,-1)
+    add(3,bb,f'BB20/2 · RSI14 {r:.1f} · ADX {adx:.1f} · hồi vào dải');zone('BB dưới',lo,lo,1);zone('BB trên',hi,hi,-1)
     # Look for breakout in previous 1–3 bars, then a first valid retest now.
     br=0;level=None
     for j in range(len(m)-2,len(m)-5,-1):
         h=max(x['high'] for x in m[j-20:j]);l=min(x['low'] for x in m[j-20:j]);x=m[j];mid=m[j+1:-1]
         if x['close']>h and m[j-1]['close']<=h and all(y['low']>h+.15*atr for y in mid) and h-.3*atr<=b['low']<=h+.15*atr and price>h and price>b['open']:br,level=1,h;break
         if x['close']<l and m[j-1]['close']>=l and all(y['high']<l-.15*atr for y in mid) and l-.15*atr<=b['high']<=l+.3*atr and price<l and price<b['open']:br,level=-1,l;break
-    add(4,br,'M5 · phá vùng 20 nến, retest trong 1–3 nến'+(f' · mốc {level:.6g}' if level else ''))
+    add(4,br,'phá vùng 20 nến, retest trong 1–3 nến'+(f' · mốc {level:.6g}' if level else ''))
     if level:zone('Breakout Retest',level,level,br)
     low=min(x['low'] for x in m[-21:-1]);high=max(x['high'] for x in m[-21:-1]);rng=b['high']-b['low'];lower=min(price,b['open'])-b['low'];upper=b['high']-max(price,b['open'])
     bull=price>b['open'] and a['close']<a['open'] and b['open']<=a['close'] and price>=a['open'];bear=price<b['open'] and a['close']>a['open'] and b['open']>=a['close'] and price<=a['open']
     pinup=rng>0 and lower>=.6*rng and price>=b['low']+.7*rng;pindn=rng>0 and upper>=.6*rng and price<=b['high']-.7*rng
     pa=1 if (bull or pinup) and b['low']<=low+.5*atr else -1 if (bear or pindn) and b['high']>=high-.5*atr else 0
-    add(5,pa,'M5 · Engulfing / Pin bar tại hỗ trợ hoặc kháng cự 20 nến');zone('Hỗ trợ',low,low,1);zone('Kháng cự',high,high,-1)
-    s,lv=supertrend(m);vote=s if adx>=25 and sign(up-dn)==s else 0
-    add(6,vote,f'M5 · Supertrend 10/3 {lv:.6g} · ADX14 {adx:.1f} · +DI {up:.1f} / -DI {dn:.1f}');zone('Supertrend',lv,lv,s)
+    add(5,pa,'Engulfing / Pin bar tại hỗ trợ hoặc kháng cự 20 nến');zone('Hỗ trợ',low,low,1);zone('Kháng cự',high,high,-1)
+    s,lv=supertrend(m);vote=s if adx>=18 and sign(up-dn)==s else 0
+    add(6,vote,f'Supertrend 10/3 {lv:.6g} · ADX14 {adx:.1f} · +DI {up:.1f} / -DI {dn:.1f}');zone('Supertrend',lv,lv,s)
     return v,d,adx,zones
+
+def expanded(m,p,m1=None,asof=None):
+    t=p['ts']; mt=t if asof is None else asof
+    m=[x for x in m if x['ts']<=t]
+    m1=[x for x in (m1 or []) if x['ts']<=mt]
+    series=[m1,m,resample(m,900000,300000),resample(m,1800000,300000)]
+    results=[]; zones=[]
+    for name,step,bars in zip(FRAMES,(60000,300000,900000,1800000),series):
+        if not bars or not 0<=mt-bars[-1]['ts']<step:bars=[]
+        v,d,adx,z=scan_frame(bars,step)
+        results.append((name,v,d,adx))
+        if name=='M5':zones=z
+    v={};d={}
+    for k in METHODS:
+        votes=[r[1][k] for r in results];buy=votes.count(1);sell=votes.count(-1)
+        v[k]=None if all(x is None for x in votes) else sign(buy-sell)
+        labels={1:'BUY',-1:'SELL',0:'WAIT',None:'N/A'}
+        d[k]=' | '.join(f'{name}: {labels[vs[k]]} ({ds[k]})' for name,vs,ds,_ in results)
+    return v,d,results[1][3],zones
 
 def aggregate(v):
     # Each strategy counts once, even with several timeframes.
     clean={k:v.get(k) for k in METHODS};buy=sum(x==1 for x in clean.values());sell=sum(x==-1 for x in clean.values());total=sum(x is not None for x in clean.values())
-    side='BUY' if buy>=2 and sell==0 else 'SELL' if sell>=2 and buy==0 else 'WAIT'
+    side='BUY' if buy>sell else 'SELL' if sell>buy else 'WAIT'
     return dict(votes=clean,buy=buy,sell=sell,total=total,side=side)
