@@ -1,6 +1,6 @@
 """Conservative EA signal gate. Historical TP1 hit rate, not a forecast."""
 import json, math
-from spiders import OWNER
+from strategies import METHODS
 from winstats import outcome, HORIZON
 MIN_N=50
 MIN_RATE=65
@@ -15,7 +15,7 @@ def historical(rows, symbol):
         risk=1.5*b['atr']; risk=max(risk,.5) if symbol in ('XAU/USD','OANDA:XAUUSD') else risk
         if not math.isfinite(risk) or risk<=0: continue
         for method,d in s.get('signal',{}).get('votes',{}).items():
-            if method not in OWNER or d not in (-1,1):continue
+            if method not in METHODS or d not in (-1,1):continue
             k=(method,d)
             if i<next_i.get(k,0):continue
             next_i[k]=i+HORIZON+1
@@ -31,16 +31,16 @@ def historical(rows, symbol):
 def choose(signal, stats, plan, gap=False, cooldown=False):
     ranked=[]
     for m,d in signal['votes'].items():
-        if d not in (-1,1) or m not in OWNER:continue
+        if d not in (-1,1) or m not in METHODS:continue
         a=stats.get((m,d),{})
-        ranked.append(dict(method=m,agent=OWNER[m],side='BUY' if d==1 else 'SELL',n=a.get('n',0),rate=a.get('rate'),lower95=a.get('lower95'),qualified=a.get('qualified',False)))
+        ranked.append(dict(method=m,side='BUY' if d==1 else 'SELL',n=a.get('n',0),rate=a.get('rate'),lower95=a.get('lower95'),qualified=a.get('qualified',False)))
     ranked.sort(key=lambda x:(x['qualified'],x['lower95'] if x['lower95'] is not None else -1,x['n']),reverse=True)
     qualified=[x for x in ranked if x['qualified'] and plan and x['side']==plan['side']]
-    agents=list(dict.fromkeys(x['agent'] for x in qualified))
+    qualified_methods=[x['method'] for x in qualified]
     reason='Đạt bộ lọc lịch sử TP1; không phải xác suất thắng lệnh mới.'
     if gap:reason='Dữ liệu gián đoạn.'
-    elif not plan:reason='Chưa đủ 3 phương pháp cùng hướng hoặc có xung đột.'
-    elif len(agents)<2:reason='Chờ ít nhất 2 nhện có phương pháp cùng hướng đạt chuẩn lịch sử (50 mẫu, ≥65%, cận dưới >50%).'
+    elif not plan:reason='Chưa đủ 2 phương pháp cùng hướng hoặc có xung đột.'
+    elif len(qualified_methods)<2:reason='Chờ ít nhất 2 phương pháp cùng hướng đạt chuẩn lịch sử (50 mẫu, ≥65%, cận dưới >50%).'
     elif cooldown:reason='Đã báo lệnh trong 60 phút gần nhất; tránh lặp.'
-    ok=bool(plan and not gap and len(agents)>=2 and not cooldown)
-    return dict(status='ALERT' if ok else 'WAIT',reason=reason,ranked=ranked,qualified_agents=agents,best=qualified[0] if qualified else None,min_n=MIN_N,min_rate=MIN_RATE,basis='TP1 trước SL trong 12 nến M5; cùng mã và hướng; trước phí; không phải tỷ lệ thắng dự báo.')
+    ok=bool(plan and not gap and len(qualified_methods)>=2 and not cooldown)
+    return dict(status='ALERT' if ok else 'WAIT',reason=reason,ranked=ranked,qualified_methods=qualified_methods,best=qualified[0] if qualified else None,min_n=MIN_N,min_rate=MIN_RATE,basis='TP1 trước SL trong 12 nến M5; cùng mã và hướng; trước phí; không phải tỷ lệ thắng dự báo.')

@@ -1,6 +1,6 @@
 //@version=6
-indicator("Chú Bộ Đội EA V11 – M5 / M1 webhook", overlay=true)
-// M5 only. Python computes all seven strategies from stored closed OHLCV.
+indicator("Chú Bộ Đội EA V14 – M5 / M1 webhook", overlay=true)
+// M5 only. Python computes three strategies from stored closed OHLCV.
 // M15 is aggregated server-side from complete groups of three M5 bars.
 [mt, mo, mh, ml, mc, mv] = request.security_lower_tf(syminfo.tickerid, "1", [time_close, open, high, low, close, volume], ignore_invalid_timeframe=true)
 num(float x) => na(x) ? "null" : str.tostring(x, "0.##########")

@@ -1,47 +1,17 @@
-CHÚ BỘ ĐỘI EA — RADAR USD / V13
-HƯỚNG DẪN CÀI TRÊN IPHONE (KHÔNG CẦN PC HAY VPS RIÊNG)
+CHÚ BỘ ĐỘI EA V14 — 3 PHƯƠNG PHÁP / TRADINGVIEW
 
-1. GIẢI NÉN
-- Tải ZIP về ứng dụng Tệp (Files) trên iPhone, thư mục Tải về.
-- Chạm file ZIP để giải nén. Mở thư mục Chu_Bo_Doi_EA.
-- dashboard.html là giao diện mới nhất. Nếu trình xem tệp chạy JavaScript, bản cục bộ chạy demo; nếu không, cần triển khai web như bước 2–4.
-- ZIP không phải IPA, không cài từ App Store. Bot thực tế cần máy chủ cloud.
+Cập nhật trên iPhone (dùng lại GitHub + Render đang có):
+1. Tải và giải nén ZIP trong ứng dụng Tệp.
+2. Mở kho GitHub cũ Chu-Bo-Doi-EA.- bằng Safari; Add file > Upload files.
+3. Chọn các FILE bên trong thư mục giải nén (không tải nguyên ZIP), để Dockerfile, bot.py, journals.py, strategies.py, dashboard.html ở thư mục gốc của repository. Commit changes. Có thể xóa spiders.py và các test V13 cũ; Dockerfile mới không dùng chúng.
+4. Giữ các Environment Variables hiện có trên Render. Nếu dùng Twelve Data: DATA_SOURCE=twelvedata, TWELVEDATA_API_KEY=<key riêng>, SINGLE_PORT=1, DASHBOARD_USER=admin, DASHBOARD_PASSWORD=<mật khẩu >=16 ký tự>. Không đưa key/mật khẩu lên GitHub.
+5. Render > dịch vụ chu-bo-doi-ea > Manual Deploy > Deploy latest commit. Giữ Docker runtime, Health Check Path /health. Nếu tự deploy thì không cần thao tác Manual Deploy.
+6. Kiểm tra https://chu-bo-doi-ea.onrender.com/health: version 14.0, status ok. Sau đó mở đường dẫn gốc và đăng nhập. Tải lại Safari nếu còn giao diện cũ. Safari > Chia sẻ > Thêm vào màn hình chính.
 
-2. ĐƯA MÃ NGUỒN LÊN GITHUB
-- Safari: https://github.com/ — đăng nhập hoặc đăng ký.
-- Nếu đã có repository V13, dùng lại repository đó. Nếu chưa, tạo repository Private mới.
-- Mở repository > Add file > Upload files. Chọn các file bên trong thư mục vừa giải nén (không tải nguyên ZIP hoặc thêm thư mục bao ngoài). Có thể chọn nhiều file hoặc tải từng nhóm. Dockerfile, bot.py, dashboard.html và các module Python phải ở thư mục gốc.
-- Commit changes. Không tải API key, token hay mật khẩu lên GitHub.
+Biểu đồ: TradingView Advanced Chart chính thức, mặc định M5; chọn khung trong widget. Biểu đồ không cấp dữ liệu OHLC cho bộ phân tích. Dữ liệu có thể khác Twelve Data hoặc trễ theo quyền truy cập nguồn. Nếu muốn xem chart, cần Internet.
 
-3. RENDER CLOUD (https://dashboard.render.com/)
-A. Đã có dịch vụ Render V13: giữ nguyên biến môi trường hiện tại; Manual Deploy > Deploy latest commit. Không đổi BOT_DB hoặc DATA_SOURCE nếu muốn tiếp tục dữ liệu hiện có.
-B. Cài mới: New > Web Service > kết nối GitHub và chọn repository ở bước 2. Runtime: Docker; Dockerfile: ./Dockerfile; Root Directory để trống nếu các file ở gốc. Health Check Path: /health.
-- Environment: đặt SINGLE_PORT=1, DASHBOARD_USER (tên đăng nhập tùy chọn), DASHBOARD_PASSWORD (mật khẩu mạnh ít nhất 16 ký tự). PORT do Render cấp tự động; Dockerfile đã đặt BOT_BIND và BOT_DB.
-- Chọn MỘT trong hai nguồn sau:
-  * Twelve Data: DATA_SOURCE=twelvedata; TWELVEDATA_API_KEY=API key riêng lấy tại https://twelvedata.com/. Bot kiểm tra M1/M5 mỗi 5 phút cho một mã đang chọn; M15 tổng hợp. Giới hạn gói API có thể ảnh hưởng tần suất và mã hỗ trợ.
-  * TradingView: DATA_SOURCE=tradingview; BOT_SYMBOL=OANDA:XAUUSD (phải đúng mã trên TradingView); TV_WEBHOOK_TOKEN=chuỗi bí mật ngẫu nhiên ít nhất 32 ký tự. Mở biểu đồ M5, thêm Pine Script từ tradingview.pine, tạo alert với Any alert() function call; Webhook URL là https://TEN-DICH-VU.onrender.com/webhook/CHUOI_BI_MAT (thay bằng URL và token của bạn). Bật 2FA và dùng gói có hỗ trợ webhook. Mã Pine vẫn cần kiểm tra biên dịch; nếu không thể thiết lập Pine Editor trên iPhone thì chọn Twelve Data.
-- Bấm Deploy. Khi dịch vụ live, mở URL Render của bạn. /health cần trả status ok, version 13.0; /api/state cần đăng nhập. Không chia sẻ URL webhook chứa token.
-- Render Free có thể ngủ sau 15 phút không có yêu cầu đến; không đảm bảo 24/24. Muốn chạy liên tục, chọn dịch vụ cloud trả phí không tự ngủ. Dữ liệu SQLite trên filesystem tạm có thể mất khi khởi động/deploy; nếu cần lưu bền, gắn persistent disk tại /data trên gói hỗ trợ (đảm bảo quyền ghi cho tiến trình). Forex không giao dịch liên tục cuối tuần.
+Bộ lọc: 2/3 phương pháp cùng hướng, không phiếu đối lập; ít nhất hai phương pháp có >=50 mẫu lịch sử TP1 trước SL, >=65%, cận dưới Wilson >50%, cùng mã và hướng. Không bảo đảm tỷ lệ thắng tương lai. MACD(12,26,9) + EMA20/50 M5; Price Action M5; SMC/ICT theo cấu trúc M1/M15 và sweep/BOS/FVG M5. Thiếu dữ liệu => N/A. Tín hiệu trên nến đã đóng, quét mỗi 5 phút, một mã mỗi lượt. SL 1,5 ATR, TP 1R/2R/3R. USD mô phỏng trước phí, rủi ro tham chiếu 50 USD/lệnh cho sổ phương pháp; không kết nối sàn.
 
-4. ĐƯA APP RA MÀN HÌNH CHÍNH
-- Mở URL HTTPS Render bằng Safari, đăng nhập nếu được hỏi.
-- Bấm Chia sẻ > Thêm vào MH chính (Add to Home Screen); bật Mở dưới dạng ứng dụng web nếu có; bấm Thêm.
-- Tên/icon Chú Bộ Đội EA đã cập nhật. Nếu còn icon cũ, xóa shortcut cũ và thêm lại từ Safari. Không cần App Store.
-- Chạm chú bộ đội để xem Entry, SL, TP1, TP2, TP3. Bật âm báo hoặc đọc lệnh nếu cần (chỉ khi app mở).
-- Có thể xem demo qua URL Render kèm ?demo=1, không phải tín hiệu thật.
+V14 dùng cơ sở dữ liệu mới để không trộn kết quả V13 và V14. Thống kê bắt đầu lại; chờ đủ mẫu có thể lâu, không hạ ngưỡng hoặc tạo số liệu giả. Render Free có thể ngủ, mất dữ liệu lưu cục bộ khi khởi động lại/deploy; không bảo đảm chạy 24/24. Muốn lịch sử bền vững cần máy chủ có lưu trữ phù hợp. Telegram giữ TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID nếu đã cấu hình. Webhook Pine vẫn dùng giao thức 11.0 tương thích nguồn cũ; chỉ dùng khi DATA_SOURCE=tradingview, token riêng >=32 ký tự, BOT_SYMBOL khớp mã và alert M5. Pine chưa biên dịch trên TradingView.
 
-5. THÔNG BÁO KHI KHÓA IPHONE (TÙY CHỌN)
-- Telegram: tạo bot bằng @BotFather, mở chat bot rồi bấm Start và gửi tin nhắn. Lấy chat ID qua getUpdates theo https://core.telegram.org/bots/api#getupdates. Bảo mật token.
-- Render > Environment: thêm TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID, lưu và deploy lại. Bật thông báo Telegram trong Cài đặt iOS. Bot chỉ gửi lệnh mới đạt bộ lọc khi máy chủ đang hoạt động; không phát lại lệnh cũ. Không có cấu hình thì chỉ báo trong app.
-
-6. KIỂM TRA VÀ GIỚI HẠN
-- Bản này ghép nguyên giao diện Radar USD bạn gửi với backend V13; đổi tên/icon PWA và nhãn thông báo máy chủ. Không đổi quy tắc chọn lệnh, giao thức webhook hay cấu trúc API.
-- 4 nhện, 7 chiến lược; bộ lọc ít nhất 3 phương pháp đồng thuận, 2 nhện đạt chuẩn thống kê; ngưỡng TP1 lịch sử 65%, ít nhất 50 mẫu mỗi phương pháp/hướng và cận dưới Wilson >50%. Thiếu dữ liệu sẽ chờ. Không phải xác suất thắng tương lai.
-- P/L USD từng phương pháp là mô phỏng theo rủi ro giả định 50 USD/lệnh trước phí; không phải lợi nhuận thật. Không kết nối MT5 hay đặt lệnh tiền thật.
-- Đã chạy 52 bài test Python và kiểm tra cú pháp JS thành công; chưa kiểm tra kết nối API/Telegram thật, biên dịch Pine, triển khai Render hoặc thử trên iPhone vật lý. Không có tài khoản cloud/API key được cài sẵn.
-
-Tài liệu chính thức:
-https://render.com/docs/web-services
-https://render.com/docs/free
-https://render.com/docs/configure-environment-variables
-https://support.apple.com/vi-vn/guide/iphone/iphea86e5236/ios
+Kiểm thử tại chỗ: python -m unittest discover -v (16 bài ở gói V14). Chưa kiểm thử Render, Safari thật hoặc dữ liệu thị trường trực tiếp.

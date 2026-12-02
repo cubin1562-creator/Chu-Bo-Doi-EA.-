@@ -4,7 +4,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from markets import CATALOG
-import paper, winstats, spiders, selector, alerts
+import paper, winstats, journals, selector, alerts
 from datetime import datetime, timezone, timedelta
 
 ROOT=Path(__file__).resolve().parent
@@ -25,14 +25,14 @@ LOCK=threading.Lock()
 KEYS=['open','high','low','close','ema20','ema50','atr']
 from strategies import METHODS, VERSION, aggregate
 HOOK_LOCK=threading.Lock()
-def paper_path(): return DB.parent / "paper_v10.sqlite3"
+def paper_path(): return DB.parent / "paper_v14.sqlite3"
 
 def init(db=None):
     with closing(sqlite3.connect(db or DB)) as c, c:
         c.executescript("""CREATE TABLE IF NOT EXISTS bars (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS scans (ts INTEGER PRIMARY KEY, details TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS minutes (ts INTEGER PRIMARY KEY, payload TEXT NOT NULL);""")
-        spiders.init(c); alerts.init(c)
+        journals.init(c); alerts.init(c)
 
 def validate(p, now=None, symbol=None):
     if not isinstance(p,dict) or p.get('symbol')!=(symbol or SYMBOL) or str(p.get('tf'))!=TF: raise ValueError('Sai mã giao dịch hoặc khung M5')
@@ -58,7 +58,7 @@ def record(p, advanced=None, symbol=None, db=None, trends=None):
         if last is not None and ts<=last: return {'status':'ignored_duplicate_or_old'}
         gap=last is not None and ts-last>300000
         plan=None; side=signal['side']
-        why='Chưa đủ 3 phương pháp cùng hướng hoặc còn tín hiệu trái chiều.'
+        why='Chưa đủ 2 phương pháp cùng hướng hoặc còn tín hiệu trái chiều.'
         if gap: why='Gián đoạn dữ liệu: không phát tín hiệu ở nến đầu sau khoảng trống.'
         elif side!='WAIT':
             d=max(1.5*p['atr'],0.5) if p['symbol'] in ('XAU/USD','OANDA:XAUUSD') else 1.5*p['atr']; entry=p['close']; sign=1 if side=='BUY' else -1
@@ -66,7 +66,7 @@ def record(p, advanced=None, symbol=None, db=None, trends=None):
             if min(sl,tp,tp1,tp3)>0:
                 plan={'side':side,'ts':ts,'entry':entry,'sl':sl,'tp':tp,'tp1':tp1,'tp2':tp,'tp3':tp3,'risk_distance':d,'atr':p['atr']}
                 why=f"{side}: {max(signal['buy'],signal['sell'])}/{signal['total']} phương pháp khả dụng cùng hướng; không có phiếu trái chiều. Mức giá tham chiếu, không đặt lệnh."
-        agents=spiders.record(c,p,signal['votes'],values,trends or {},gap)
+        method_results=journals.record(c,p,signal['votes'],values,trends or {},gap)
         consensus_plan=plan
         history=c.execute('SELECT b.payload,s.details FROM bars b JOIN scans s ON b.ts=s.ts WHERE b.ts<? ORDER BY b.ts DESC LIMIT 5000',(ts,)).fetchall()[::-1]
         stats=selector.historical(history,p['symbol'])
@@ -75,7 +75,7 @@ def record(p, advanced=None, symbol=None, db=None, trends=None):
         plan=dict(plan,symbol=p['symbol']) if decision['status']=='ALERT' else None
         why=decision['reason']
         if plan: alerts.enqueue(c,plan,decision)
-        details={'selection':decision,'consensus_plan':consensus_plan,'agents':agents,'version':VERSION,'signal':signal,'values':values,'why':why,'gap':gap,'zones':zones,'plan':plan,'ts':ts}
+        details={'selection':decision,'consensus_plan':consensus_plan,'method_results':method_results,'version':VERSION,'signal':signal,'values':values,'why':why,'gap':gap,'zones':zones,'plan':plan,'ts':ts}
         c.execute('INSERT INTO bars VALUES (?,?)',(ts,json.dumps(p)))
         c.execute('INSERT INTO scans VALUES (?,?)',(ts,json.dumps(details,ensure_ascii=False)))
         return {'status':'signal' if plan else 'watch',**details}
@@ -105,7 +105,7 @@ def record_webhook(raw):
             m=[json.loads(r[0]) for r in c.execute('SELECT payload FROM bars ORDER BY ts DESC LIMIT 299')][::-1]+[b]
             c.executemany('INSERT OR REPLACE INTO minutes VALUES (?,?)',[(x['ts'],json.dumps(x)) for x in mins]);c.execute('DELETE FROM minutes WHERE ts<?',(t-2*86400000,))
             m1=[json.loads(r[0]) for r in c.execute('SELECT payload FROM minutes WHERE ts<=? ORDER BY ts DESC LIMIT 1500',(t,))][::-1]
-        p,_=feed.make_payload(m,SYMBOL);out=record(p,expanded(m,p,m1),trends=spiders.context(m,p,m1))
+        p,_=feed.make_payload(m,SYMBOL);out=record(p,expanded(m,p,m1),trends={})
         if out['status']!='ignored_duplicate_or_old':paper.process(paper_path(),p,out)
         return out
 
@@ -117,11 +117,11 @@ def state(db=None):
         start=int(midnight.timestamp()*1000); end=start+86400000
         rows=c.execute('SELECT details FROM scans WHERE ts>=? AND ts<?',(start,end)).fetchall()
         history=c.execute('SELECT b.payload,s.details FROM bars b JOIN scans s ON b.ts=s.ts ORDER BY b.ts DESC LIMIT 5000').fetchall()[::-1]
-        spider_history=spiders.history(c,bars[-1]['symbol'] if bars else SYMBOL)
+        method_history=journals.history(c,bars[-1]['symbol'] if bars else SYMBOL)
         ea_alerts=alerts.history(c)
         daily={'date':today.date().isoformat(),'signals':sum(bool(json.loads(r[0]).get('plan')) for r in rows),'scans':len(rows)}
     if SOURCE=='twelvedata' and feed_history: bars=feed_history
-    return {'ea_alerts':ea_alerts,'telegram_enabled':alerts.enabled(),'spider_history':spider_history,'source':SOURCE,'feed_status':feed_status,'feed_ok':feed_ok if SOURCE=='twelvedata' else None,'feed_updated':feed_updated,'symbol':SYMBOL,'bars':bars,'scans':scans,'today':daily,'win_stats':winstats.summarize(history),'server_time':int(time.time()*1000),'mode':'SIGNALS_ONLY'}
+    return {'ea_alerts':ea_alerts,'telegram_enabled':alerts.enabled(),'method_history':method_history,'source':SOURCE,'feed_status':feed_status,'feed_ok':feed_ok if SOURCE=='twelvedata' else None,'feed_updated':feed_updated,'symbol':SYMBOL,'bars':bars,'scans':scans,'today':daily,'win_stats':winstats.summarize(history),'server_time':int(time.time()*1000),'mode':'SIGNALS_ONLY'}
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass # avoid logging webhook token
@@ -170,7 +170,7 @@ if __name__=='__main__':
     if SOURCE=='tradingview' and len(TOKEN)<32: raise SystemExit('Đặt TV_WEBHOOK_TOKEN ít nhất 32 ký tự ngẫu nhiên.')
     if SOURCE=='twelvedata' and not os.getenv('TWELVEDATA_API_KEY'): raise SystemExit('Thiếu TWELVEDATA_API_KEY')
     if os.getenv('SINGLE_PORT')=='1' and len(os.getenv('DASHBOARD_PASSWORD',''))<16: raise SystemExit('DASHBOARD_PASSWORD phải ít nhất 16 ký tự')
-    if SOURCE=='tradingview': DB=DB.with_name('v11_'+DB.name)
+    if SOURCE=='tradingview': DB=DB.with_name('v14_'+DB.name)
     init()
     if alerts.enabled():
         import sys

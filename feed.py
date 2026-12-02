@@ -102,10 +102,9 @@ def run(bot):
                 except Exception: m1note=' M1 chưa khả dụng; phương pháp đa khung N/A.'
                 p,hist=make_payload(m,symbol)
                 from strategies import expanded
-                import spiders
-                db=bot.DB.parent/('v11_'+symbol.replace('/','_')+'.sqlite3')
+                db=bot.DB.parent/('v14_'+symbol.replace('/','_')+'.sqlite3')
                 if symbol not in initialized: bot.init(db);initialized.add(symbol)
-                out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends=spiders.context(m,p,m1))
+                out=bot.record(p,expanded(m,p,m1),symbol=symbol,db=db,trends={})
                 if out["status"]!="ignored_duplicate_or_old": bot.paper.process(bot.paper_path(),p,out)
                 result=bot.state(db);result.update(symbol=symbol,bars=hist,feed_ok=True,feed_updated=int(time.time()*1000),feed_status='Đã đọc Twelve Data; M1/M5 kiểm tra mỗi 5 phút, M15 tổng hợp M5.'+m1note)
                 with _guard: _snapshots[symbol]=result
